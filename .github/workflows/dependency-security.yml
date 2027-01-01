@@ -1,0 +1,40 @@
+name: Dependency security scan
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-security-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  trivy:
+    if: ${{ github.event.action != 'closed' }}
+    name: Scan dependencies with Trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the exact revision
+        env:
+          TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          docker run --rm --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp --tmpfs /tmp:rw,mode=1777 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            "$TRIVY_IMAGE" fs --cache-dir /tmp/trivy-cache --offline-scan \
+            --no-progress --disable-telemetry --skip-version-check --skip-dirs /source/.git \
+            --scanners vuln --include-dev-deps --exit-code 1 --timeout 8m /source
